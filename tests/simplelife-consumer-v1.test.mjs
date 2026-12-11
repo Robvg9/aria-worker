@@ -32,3 +32,15 @@ test('disabled, production, browser origin, invalid signature and missing approv
 test('strict request schema rejects mission instructions as protocol fields, invalid count, expired or wrong issuer',()=>{
  for(const bad of [{...p,tool:'write'},{...p,context:{scope:'tasks',count:101,truncated:false}},{...p,issuer:'other'},{...p,expiresAt:p.issuedAt}])assert.throws(()=>canonicalSimpleLifeRequest(bad,now));
 });
+
+// The hosted isolated DEV App API must reject all unrelated entrypoints.
+test('isolated App API has a DEV-only route fence before normal dispatch',async()=>{
+ const {readFile}=await import('node:fs/promises');
+ const api=await readFile(new URL('../supabase/functions/aria-app-api-v3/index.ts',import.meta.url),'utf8');
+ const dispatch=api.indexOf('Deno.serve(async (req) =>');
+ const signed=api.indexOf('if (internalPath.endsWith("/integrations/simplelife/conversation"))',dispatch);
+ const fence=api.indexOf('if (SUPABASE_URL === "https://kooelfiycieuarlgjonz.supabase.co")',signed);
+ const auth=api.indexOf('let user: any;',dispatch);
+ assert.ok(dispatch>=0&&signed>dispatch&&fence>signed&&auth>fence);
+ assert.ok(api.slice(fence,auth).includes('dev_route_unavailable'));
+});

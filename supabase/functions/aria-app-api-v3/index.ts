@@ -2209,6 +2209,11 @@ Deno.serve(async (req) => {
       }
     })(req);
   }
+  // The isolated ARIA DEV deployment serves only the new signed consumer.
+  // Other canonical routes require a fully provisioned ARIA environment.
+  if (SUPABASE_URL === "https://kooelfiycieuarlgjonz.supabase.co") {
+    return new Response(JSON.stringify({error:"dev_route_unavailable"}), {status:403,headers:{"content-type":"application/json","cache-control":"no-store"}});
+  }
   if (req.method === "OPTIONS" && isPrivateVaultRoute(internalPath)) {
     return privateVaultPreflight(req.headers.get("origin"));
   }
