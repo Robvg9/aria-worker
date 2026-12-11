@@ -3,9 +3,11 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { m22Gate3HumanGateActionHash, m22Gate3RouteAllowed, m22MissionWonder2ScopedProbeAllowed } from "../_shared/mission-wonder-2-gate3-scope-v1.mjs";
 import { parseOpenRouterFreeDailyQuota, extractProviderUsage, parseQuotaReservation } from "./quota-accounting-v1.mjs";
 import { isCloudflarePlanPreviewRequest } from "../_shared/cloudflare-plan-preview-auth-v1.mjs";
+import { createSimpleLifeLocalHandler } from "./simplelife-local-v1.mjs";
 const MISSION_EXECUTION_PAUSED = true;
 const URL=Deno.env.get("SUPABASE_URL")!;const KEY=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;const SECRET=Deno.env.get("ARIA_RUNTIME_SHARED_SECRET")??"";const PLAN_BRIDGE_SECRET=Deno.env.get("ARIA_PLAN_PRODUCER_SHARED_SECRET")??"";const GOOGLE_API_KEY=Deno.env.get("GOOGLE_API_KEY")??"";
 const sb=createClient(URL,KEY,{auth:{persistSession:false,autoRefreshToken:false}});
+const sl10LocalRoute=createSimpleLifeLocalHandler({db:sb,projectUrl:URL,serviceKey:KEY});
 const out=(b:unknown,s=200)=>new Response(JSON.stringify(b),{status:s,headers:{"content-type":"application/json","cache-control":"no-store"}});
 const bearer=(r:Request)=>{const h=r.headers.get("authorization")??"";return h.startsWith("Bearer ")?h.slice(7):null};
 const eq=(a:string,b:string)=>{const x=new TextEncoder().encode(a),y=new TextEncoder().encode(b);if(x.length!==y.length)return false;let d=0;for(let i=0;i<x.length;i++)d|=x[i]^y[i];return d===0};
@@ -159,7 +161,7 @@ async function xaiResponses(route:any,input:any,requestId:string,providerTimeout
   const settled=await settleModelQuota(reservationKey,"succeeded",res.status,json,typeof json?.id==="string"?json.id:null);
   return out({status:"succeeded",response:{modality:"text",content:text,provider_response_id:typeof json?.id==="string"?json.id:null,finish_reason:typeof json?.status==="string"?json.status:null,provider_model:typeof json?.model==="string"?json.model:route.model_id},usage:{status:"reported",prompt_tokens:inTok,completion_tokens:outTok,total_tokens:total},metadata:{runtime:"aria-execution-runtime-v1",adapter_id:"xai_responses",provider_id:"xai",route_type:"direct",attempt:1,quota_accounting:settled?"settled":"reserved_settlement_pending",canonical_write:false,memory_authority:"none"}});
 }
-Deno.serve(async r=>{if(r.method!=="POST")return out({error:"method_not_allowed"},405);if(!(await auth(r)))return out({error:"unauthorized"},401);const body=await r.json().catch(()=>({}));const route=body?.selected_route;const input=body?.input;const az=body?.authorization;const policy=body?.policy;const rawVoiceTimeout=Number(body?.metadata?.voice_provider_timeout_ms);const voiceProviderTimeoutMs=body?.metadata?.voice_mode===true?Math.max(1000,Math.min(8000,Number.isFinite(rawVoiceTimeout)&&rawVoiceTimeout>0?rawVoiceTimeout:6000)):null;
+Deno.serve(async r=>{const sl10Response=await sl10LocalRoute(r);if(sl10Response)return sl10Response;if(r.method!=="POST")return out({error:"method_not_allowed"},405);if(!(await auth(r)))return out({error:"unauthorized"},401);const body=await r.json().catch(()=>({}));const route=body?.selected_route;const input=body?.input;const az=body?.authorization;const policy=body?.policy;const rawVoiceTimeout=Number(body?.metadata?.voice_provider_timeout_ms);const voiceProviderTimeoutMs=body?.metadata?.voice_mode===true?Math.max(1000,Math.min(8000,Number.isFinite(rawVoiceTimeout)&&rawVoiceTimeout>0?rawVoiceTimeout:6000)):null;
 const conversationOnlyAllowed=
   body?.metadata?.conversation_only===true&&
   body?.metadata?.source_application==="aria-app-v1"&&
@@ -326,3 +328,4 @@ if(route.provider_id==="xai")return await xaiResponses(route,input,requestId,voi
 if(route.provider_id!=="openrouter")return out({status:"blocked",reason:"adapter_unavailable"});
 return await openRouterChat(route,input,requestId,voiceProviderTimeoutMs);
 });
+
