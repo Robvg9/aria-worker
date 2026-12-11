@@ -17,6 +17,8 @@ import { createOwnerSessionVerifier } from "../_shared/voice-owner-session-verif
 import { createVoiceCommandStores } from "./voice-command-storage.ts";
 import { createTelegramMessageDelivery } from "../_shared/telegram-message-delivery.mjs";
 
+import { createSimpleLifeConsumer } from "./simplelife-consumer-v1.mjs";
+
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
 const SECRET = Deno.env.get("ARIA_RUNTIME_SHARED_SECRET") ?? "";
@@ -527,7 +529,7 @@ function chatFailureMessage(error: unknown, traceId: string): string {
   return "No se pudo completar la respuesta de ARIA. Diagnóstico: " + detail + ". El mensaje quedó guardado; la referencia técnica es " + trace + ".";
 }
 
-async function execute(step: any, prompt: string, conversationId: string, visualContext:any=null, clientMessageId:string|null=null, waitForLocal:boolean=true, requestTimeoutMs=45000, maxTokens=512, voiceMode=false) {
+async function execute(step: any, prompt: string, conversationId: string, visualContext:any=null, clientMessageId:string|null=null, waitForLocal:boolean=true, requestTimeoutMs=45000, maxTokens=512, voiceMode=false, consumerApplication:string|null=null) {
   const target = step?.target;
   if (!target?.provider_id || !target?.account_id || !target?.model_id) throw new Error("executor_contract_route_incomplete");
   if (target.provider_id === "local_windows") {
@@ -653,7 +655,7 @@ async function execute(step: any, prompt: string, conversationId: string, visual
     payload={contents:[{role:"user",parts:[{text:prompt},{inlineData:{mimeType:String(visualContext.mime_type||"image/png"),data:base64}}]}],generationConfig:{maxOutputTokens:maxTokens,temperature:0.3}};
     multimodal=true;
   }
-  const x=await internal(EXEC,{execution_version:"1",request_id:conversationId+":"+crypto.randomUUID(),task_id:"conversation:"+conversationId,capability:"text_generation",selected_route:{status:"selected",provider_id:target.provider_id,account_id:target.account_id,model_id:target.model_id,capability:"text_generation"},authorization:{status:"approved",risk_class:"READ",evidence_ref:"aria-app-conversation-v1"},input:{payload},policy:{conversation_only:true},metadata:{conversation_only:true,conversation_id:conversationId,source_application:"aria-app-v1",executor_type:"model",multimodal,...(voiceMode?{voice_mode:true,voice_provider_timeout_ms:6000}:{})}},requestTimeoutMs);
+  const x=await internal(EXEC,{execution_version:"1",request_id:conversationId+":"+crypto.randomUUID(),task_id:"conversation:"+conversationId,capability:"text_generation",selected_route:{status:"selected",provider_id:target.provider_id,account_id:target.account_id,model_id:target.model_id,capability:"text_generation"},authorization:{status:"approved",risk_class:"READ",evidence_ref:"aria-app-conversation-v1"},input:{payload},policy:{conversation_only:true},metadata:{conversation_only:true,conversation_id:conversationId,source_application:"aria-app-v1",executor_type:"model",multimodal,...(consumerApplication?{client_application:consumerApplication}:{}),...(voiceMode?{voice_mode:true,voice_provider_timeout_ms:6000}:{})}},requestTimeoutMs);
   if(!x.r.ok||x.b?.status!=="succeeded") {
     const failure = x.b?.error && typeof x.b.error === "object" ? x.b.error : {};
     const code = sanitizeChatFailureDetail(failure.code ?? x.b?.reason ?? x.b?.status ?? "execution_failed").replace(/[^A-Za-z0-9_.:-]/g, "_").slice(0, 100);
@@ -2181,6 +2183,32 @@ async function createVoiceCommandApiRouter(ownerId: string) {
 Deno.serve(async (req) => {
   const trace = req.headers.get("x-aria-trace-id") ?? crypto.randomUUID();
   const internalPath = new URL(req.url).pathname.replace(/\/+$/, "");
+  // Server-to-server integration, authenticated by its own signed envelope
+  // and grant ledger; never use a SimpleLife JWT as an ARIA user session.
+  if (internalPath.endsWith("/integrations/simplelife/conversation")) {
+    return await createSimpleLifeConsumer({
+      enabled: Deno.env.get("ARIA_SIMPLELIFE_DEV_ENABLED")==="true",
+      projectUrl: SUPABASE_URL,
+      publicKeyHex: Deno.env.get("ARIA_SIMPLELIFE_DEV_PUBLIC_KEY")??"",
+      approvedModel: Deno.env.get("ARIA_SIMPLELIFE_DEV_FREE_MODEL")??"",
+      routes: conversationRoutes,
+      claim: async ({grantId,subject,requestId,scope,modelId,expiresAt}:any)=>{
+        const {data,error}=await serviceClient().rpc("aria_simplelife_claim_v1",{
+          p_grant_id:grantId,p_subject:subject,p_request_id:requestId,p_scope:scope,p_model_id:modelId,p_expires_at:expiresAt
+        });
+        return error||typeof data!=="string"?null:{ariaUserId:data};
+      },
+      execute: async ({route,prompt,requestId}:any)=>{
+        // The canonical App API remains the caller of its own conversation
+        // executor. Do not impersonate it from the SimpleLife backend.
+        return await execute({target:{type:"model",...route}},prompt,requestId,null,requestId,true,28000,420,false,"simplelife-dev");
+      },
+      finish: async ({requestId,success}:any)=>{
+        const {data,error}=await serviceClient().rpc("aria_simplelife_finish_v1",{p_request_id:requestId,p_success:success});
+        if(error||data!==true)throw new Error("simplelife_receipt_unconfirmed");
+      }
+    })(req);
+  }
   if (req.method === "OPTIONS" && isPrivateVaultRoute(internalPath)) {
     return privateVaultPreflight(req.headers.get("origin"));
   }
