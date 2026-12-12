@@ -2198,7 +2198,7 @@ Deno.serve(async (req) => {
   // and grant ledger; never use a SimpleLife JWT as an ARIA user session.
   if (internalPath.endsWith("/integrations/simplelife/conversation")) {
     return await createSimpleLifeConsumer({
-      enabled: Deno.env.get("ARIA_SIMPLELIFE_DEV_ENABLED")==="true",
+      enabled: SUPABASE_URL==="https://kooelfiycieuarlgjonz.supabase.co" && (await serviceClient().rpc("sl10r_dev_consumer_active")).data===true,
       projectUrl: SUPABASE_URL,
       publicKeyHex: Deno.env.get("ARIA_SIMPLELIFE_DEV_PUBLIC_KEY")??"",
       approvedModel: Deno.env.get("ARIA_SIMPLELIFE_DEV_FREE_MODEL")??"",

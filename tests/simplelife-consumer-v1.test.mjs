@@ -10,7 +10,7 @@ async function setup(){
  const opts={enabled:true,projectUrl:'https://kooelfiycieuarlgjonz.supabase.co',publicKeyHex:hex(await crypto.subtle.exportKey('raw',keys.publicKey)),approvedModel:model,clock:()=>now,
  routes:async()=>[{provider_id:'google',model_id:'paid',account_id:'paid',capability_status:'verified'},{provider_id:'openrouter',model_id:model,account_id:'acct_openrouter_primary',capability_status:'verified'}],
  claim:async x=>{assert.equal(x.grantId,grantId);assert.equal(x.scope,'tasks');if(used)return null;used=true;return {ariaUserId}},
- execute:async x=>{executed++;assert.equal(x.route.model_id,model);assert.equal(x.userId,ariaUserId);return {status:'succeeded',response:{content:'ARIA answer'}}},
+ execute:async x=>{executed++;assert.equal(x.route.model_id,model);assert.equal(x.userId,ariaUserId);return {status:'succeeded',response:{content:'ARIA answer'},usage:{cost:0},metadata:{quota_accounting:'settled'}}},
  finish:async x=>{finished++;assert.equal(x.requestId,requestId)}};
  const post=(b,headers={})=>new Request('https://aria.example.invalid/integrations/simplelife/conversation',{method:'POST',headers:{'content-type':'application/json',...headers},body:JSON.stringify(b)});
  return {opts,sign,post,counts:()=>({executed,finished})};
@@ -44,3 +44,5 @@ test('isolated App API has a DEV-only route fence before normal dispatch',async(
  assert.ok(dispatch>=0&&signed>dispatch&&fence>signed&&auth>fence);
  assert.ok(api.slice(fence,auth).includes('dev_route_unavailable'));
 });
+
+test('a response without verified zero cost and settled quota is not delivered',async()=>{for(const result of [{status:'succeeded',response:{content:'x'}},{status:'succeeded',response:{content:'x'},usage:{cost:0.01},metadata:{quota_accounting:'settled'}},{status:'succeeded',response:{content:'x'},usage:{cost:0},metadata:{quota_accounting:'reserved_settlement_pending'}}]){const {opts,sign,post}=await setup();let success;const h=createSimpleLifeConsumer({...opts,execute:async()=>result,finish:async x=>{success=x.success}});assert.equal((await h(post(await sign(p)))).status,503);assert.equal(success,false)}});
