@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {canonicalSimpleLifeRequest,createSimpleLifeConsumer} from '../supabase/functions/aria-app-api-v3/simplelife-consumer-v1.mjs';
-const now='2026-12-11T22:00:10.000Z',grantId='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',requestId='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',ariaUserId='cccccccc-cccc-4ccc-8ccc-cccccccccccc',model='nvidia/nemotron-3.5-lightning:free';
+const now='2026-12-11T22:00:10.000Z',grantId='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',requestId='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',ariaUserId='cccccccc-cccc-4ccc-8ccc-cccccccccccc',model='meta/muse-ember-1.1:free';
 const p={v:1,issuer:'simplelife-dev',audience:'aria-dev',grantId,subject:'a'.repeat(64),requestId,issuedAt:'2026-12-11T22:00:00.000Z',expiresAt:'2026-12-11T22:01:00.000Z',message:'Explain how to plan a day.',context:{scope:'tasks',count:2,truncated:false}};
 const hex=x=>Array.from(new Uint8Array(x),b=>b.toString(16).padStart(2,'0')).join('');
 async function setup(){
@@ -46,3 +46,12 @@ test('isolated App API has a DEV-only route fence before normal dispatch',async(
 });
 
 test('a response without verified zero cost and settled quota is not delivered',async()=>{for(const result of [{status:'succeeded',response:{content:'x'}},{status:'succeeded',response:{content:'x'},usage:{cost:0.01},metadata:{quota_accounting:'settled'}},{status:'succeeded',response:{content:'x'},usage:{cost:0},metadata:{quota_accounting:'reserved_settlement_pending'}}]){const {opts,sign,post}=await setup();let success;const h=createSimpleLifeConsumer({...opts,execute:async()=>result,finish:async x=>{success=x.success}});assert.equal((await h(post(await sign(p)))).status,503);assert.equal(success,false)}});
+
+test('unapproved free models are rejected before quota or execution',async()=>{
+ const {opts,sign,post,counts}=await setup();
+ for(const approvedModel of ['nvidia/nemotron-3.5-lightning:free','unreviewed:free']){
+  const h=createSimpleLifeConsumer({...opts,approvedModel,routes:async()=>{assert.fail('unexpected catalog lookup')}});
+  assert.equal((await h(post(await sign(p)))).status,403);
+ }
+ assert.deepEqual(counts(),{executed:0,finished:0});
+});

@@ -33,7 +33,7 @@ export function createSimpleLifeConsumer({enabled=false,projectUrl,publicKeyHex,
   if(!enabled||projectUrl!==DEV||req.method!=='POST'||req.headers.has('origin'))return respond({error:'integration_unavailable'},403);
   let p,claimed=false;
   try{
-   if(!hex(publicKeyHex)||typeof approvedModel!=='string'||!approvedModel.endsWith(':free'))return error();
+   if(!hex(publicKeyHex)||approvedModel!=='meta/muse-ember-1.1:free')return error();
    const raw=await req.text();if(raw.length>16000)return error();
    const envelope=JSON.parse(raw);if(!exact(envelope,['request','signature'])||typeof envelope.signature!=='string'||!/^[a-f0-9]{128}$/.test(envelope.signature))return error();
    p=envelope.request;const canonical=canonicalSimpleLifeRequest(p,clock());

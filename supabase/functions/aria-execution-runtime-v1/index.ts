@@ -186,7 +186,7 @@ const conversationOnlyAllowed=
 if(URL==="https://kooelfiycieuarlgjonz.supabase.co"){
   // Local SL10 count route is handled before this point. All other DEV
   // execution requires the exact claimed signed-consumer conversation.
-  if(!conversationOnlyAllowed||body?.metadata?.client_application!=="simplelife-dev"||route?.provider_id!=="openrouter"||route?.account_id!=="acct_openrouter_primary"||route?.model_id!=="nvidia/nemotron-3.5-lightning:free"||typeof input?.payload?.prompt!=="string"||!Number.isInteger(input?.payload?.max_tokens)||input.payload.max_tokens<1||input.payload.max_tokens>420||body?.metadata?.fault_injection)return out({status:"blocked",reason:"dev_scope_denied"},403);
+  if(!conversationOnlyAllowed||body?.metadata?.client_application!=="simplelife-dev"||route?.provider_id!=="openrouter"||route?.account_id!=="acct_openrouter_primary"||route?.model_id!=="meta/muse-ember-1.1:free"||Object.keys(input?.payload??{}).some(k=>!["prompt","max_tokens","temperature"].includes(k))||typeof input?.payload?.prompt!=="string"||!Number.isInteger(input?.payload?.max_tokens)||input.payload.max_tokens<1||input.payload.max_tokens>420||body?.metadata?.fault_injection)return out({status:"blocked",reason:"dev_scope_denied"},403);
   const claim=await sb.rpc("sl10r_dev_claim_runtime",{p_request_id:body.metadata.conversation_id,p_execution_id:body.request_id,p_model_id:route.model_id,p_token:bearer(r)});
   if(claim.error||claim.data!==true)return out({status:"blocked",reason:"dev_claim_denied"},403);
 }
@@ -275,13 +275,23 @@ async function openRouterChat(route:any,input:any,requestId:string,providerTimeo
     "poolside/laguna-xs-2.1:free",
     "nvidia/nemotron-3-nano-omni:free"
   ]);
-  if(!freeOpenRouterModels.has(route.model_id))return out({status:"blocked",reason:"model_not_verified"});
+  const simpleLifeDev=URL==="https://kooelfiycieuarlgjonz.supabase.co";
+  if(simpleLifeDev) {
+    if(route.model_id!=="meta/muse-ember-1.1:free")return out({status:"blocked",reason:"private_route_required"},403);
+  } else if(!freeOpenRouterModels.has(route.model_id))return out({status:"blocked",reason:"model_not_verified"});
   const p=input?.payload;
   const messages=Array.isArray(p?.messages)&&p.messages.length?p.messages:(typeof p?.prompt==="string"&&p.prompt.length?[{role:"user",content:p.prompt}]:null);
   if(!messages)return out({status:"blocked",reason:"input_missing"});
   const requestedCompletion=Number.isFinite(Number(p.max_completion_tokens))?Number(p.max_completion_tokens):(Number.isFinite(Number(p.max_tokens))?Number(p.max_tokens):1200);
   const boundedCompletion=Math.max(1,Math.min(Math.floor(requestedCompletion),4000));
   const reqBody:any={model:route.model_id,messages,max_completion_tokens:boundedCompletion,reasoning:{effort:'none'}};
+  if(simpleLifeDev){
+    // This endpoint is eligible only after registry, consent and quota checks.
+    // Never retry a 429 with different retention terms or a paid route.
+    reqBody.provider={only:["google-vertex/global"],allow_fallbacks:false,
+      data_collection:"deny",zdr:true,max_price:{prompt:0,completion:0,request:0}};
+    delete reqBody.reasoning;
+  }
   if(typeof p.temperature==="number")reqBody.temperature=p.temperature;
 
   const providerKey=await secret("aria_openrouter_primary");
@@ -299,6 +309,7 @@ async function openRouterChat(route:any,input:any,requestId:string,providerTimeo
       method:"POST",
       headers:{Authorization:`Bearer ${providerKey}`,"Content-Type":"application/json"},
       body:JSON.stringify(reqBody),
+      ...(simpleLifeDev?{redirect:"error" as const}:{}),
       signal:controller.signal
     });
     json=await res.json().catch((error:any)=>{if(error?.name==="AbortError")throw error;return null;});

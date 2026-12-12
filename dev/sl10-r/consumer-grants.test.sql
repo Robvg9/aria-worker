@@ -12,7 +12,12 @@ DO $$ DECLARE g uuid='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbb0a10';r uuid='cccccccc-ccc
 END $$;
 RESET ROLE;
 DO $$ BEGIN IF has_function_privilege('authenticated','public.aria_simplelife_claim_v1(uuid,text,uuid,text,text,timestamptz)','execute') OR has_function_privilege('anon','public.aria_simplelife_finish_v1(uuid,boolean)','execute') OR has_table_privilege('authenticated','public.aria_simplelife_grant_v1','SELECT') THEN RAISE EXCEPTION 'public authority';END IF;END $$;
-UPDATE public.aria_simplelife_grant_v1 SET active=false,daily_limit=5;
+UPDATE public.aria_simplelife_grant_v1 SET active=false,daily_limit=5 WHERE grant_id='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbb0a10';
+DO $$ BEGIN
+ IF public.aria_simplelife_finish_v1('dddddddd-dddd-4ddd-8ddd-dddddddd0a10',true)
+ OR NOT public.aria_simplelife_finish_v1('dddddddd-dddd-4ddd-8ddd-dddddddd0a10',false)
+ THEN RAISE EXCEPTION 'in-flight revocation failed';END IF;
+END $$;
 SET LOCAL ROLE service_role;
 DO $$ BEGIN IF public.aria_simplelife_claim_v1('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbb0a10',repeat('a',64),'eeeeeeee-eeee-4eee-8eee-eeeeeeee0a10','tasks','fixture:free',clock_timestamp()+interval '30 seconds') IS NOT NULL THEN RAISE EXCEPTION 'revocation bypass';END IF;END $$;
 RESET ROLE;
