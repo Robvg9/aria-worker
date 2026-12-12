@@ -11,7 +11,7 @@ const sl10LocalRoute=createSimpleLifeLocalHandler({db:sb,projectUrl:URL,serviceK
 const out=(b:unknown,s=200)=>new Response(JSON.stringify(b),{status:s,headers:{"content-type":"application/json","cache-control":"no-store"}});
 const bearer=(r:Request)=>{const h=r.headers.get("authorization")??"";return h.startsWith("Bearer ")?h.slice(7):null};
 const eq=(a:string,b:string)=>{const x=new TextEncoder().encode(a),y=new TextEncoder().encode(b);if(x.length!==y.length)return false;let d=0;for(let i=0;i<x.length;i++)d|=x[i]^y[i];return d===0};
-async function auth(r:Request){const b=bearer(r);if(b&&SECRET&&eq(b,SECRET))return true;const t=r.headers.get("x-aria-autonomy-token");if(!t)return false;const {data,error}=await sb.rpc("aria_autonomy_cron_authorize",{p_token:t});return !error&&data===true}
+async function auth(r:Request){const b=bearer(r);if(URL==="https://kooelfiycieuarlgjonz.supabase.co"){const {data,error}=await sb.rpc("sl10r_dev_runtime_key");return !error&&typeof b==="string"&&typeof data==="string"&&eq(b,data)}if(b&&SECRET&&eq(b,SECRET))return true;const t=r.headers.get("x-aria-autonomy-token");if(!t)return false;const {data,error}=await sb.rpc("aria_autonomy_cron_authorize",{p_token:t});return !error&&data===true}
 async function secret(name:string){const {data,error}=await sb.rpc("read_aria_credential_secret",{p_name:name});if(error||typeof data!=="string"||!data)return null;return data}
 const sanitize=(m:unknown)=>String(m??"error").replace(/Bearer\s+[A-Za-z0-9._-]+/g,"[redacted]").replace(/\bsk-[A-Za-z0-9_-]{8,}\b/g,"[redacted]").replace(/AIza[A-Za-z0-9_-]{20,}/g,"[redacted]").replace(/\bor-v1-[A-Za-z0-9_-]{8,}\b/g,"[redacted]").replace(/\bxai-[A-Za-z0-9_-]{8,}\b/g,"[redacted]");
 async function reserveModelQuota(route:any, requestId:string, suppliedOpenRouterKey:string|null=null, quotaSnapshotTimeoutMs=8000) {
@@ -43,7 +43,8 @@ async function reserveModelQuota(route:any, requestId:string, suppliedOpenRouter
     providerLimit=daily.limit;
   }
 
-  const {data,error}=await sb.schema("aria_internal").rpc("quota_reserve_model_request_v1",{
+  const quotaClient=URL==="https://kooelfiycieuarlgjonz.supabase.co"?sb:sb.schema("aria_internal");
+  const {data,error}=await quotaClient.rpc(URL==="https://kooelfiycieuarlgjonz.supabase.co"?"sl10r_dev_quota_reserve":"quota_reserve_model_request_v1",{
     p_reservation_key:reservationKey,
     p_provider_id:String(route?.provider_id||""),
     p_account_id:String(route?.account_id||""),
@@ -60,7 +61,8 @@ async function reserveModelQuota(route:any, requestId:string, suppliedOpenRouter
 async function settleModelQuota(reservationKey:string,outcome:string,providerStatus:number|null,payload:any,providerResponseId:string|null=null) {
   if(!reservationKey) return false;
   const usage=extractProviderUsage(payload);
-  const {data,error}=await sb.schema("aria_internal").rpc("quota_settle_model_request_v1",{
+  const quotaClient=URL==="https://kooelfiycieuarlgjonz.supabase.co"?sb:sb.schema("aria_internal");
+  const {data,error}=await quotaClient.rpc(URL==="https://kooelfiycieuarlgjonz.supabase.co"?"sl10r_dev_quota_settle":"quota_settle_model_request_v1",{
     p_reservation_key:reservationKey,
     p_outcome:outcome,
     p_provider_status:providerStatus,
@@ -181,6 +183,13 @@ const conversationOnlyAllowed=
   (typeof input?.payload?.prompt==="string"&&input.payload.prompt.length<=12000||
    Array.isArray(input?.payload?.contents)&&input.payload.contents.length<=3&&
    input.payload.contents.every((item:any)=>item?.role==="user"&&Array.isArray(item?.parts)&&item.parts.length<=3));
+if(URL==="https://kooelfiycieuarlgjonz.supabase.co"){
+  // Local SL10 count route is handled before this point. All other DEV
+  // execution requires the exact claimed signed-consumer conversation.
+  if(!conversationOnlyAllowed||body?.metadata?.client_application!=="simplelife-dev"||route?.provider_id!=="openrouter"||route?.account_id!=="acct_openrouter_primary"||route?.model_id!=="nvidia/nemotron-3.5-lightning:free"||typeof input?.payload?.prompt!=="string"||!Number.isInteger(input?.payload?.max_tokens)||input.payload.max_tokens<1||input.payload.max_tokens>420||body?.metadata?.fault_injection)return out({status:"blocked",reason:"dev_scope_denied"},403);
+  const claim=await sb.rpc("sl10r_dev_claim_runtime",{p_request_id:body.metadata.conversation_id,p_execution_id:body.request_id,p_model_id:route.model_id,p_token:bearer(r)});
+  if(claim.error||claim.data!==true)return out({status:"blocked",reason:"dev_claim_denied"},403);
+}
 let gate3ScopedProbeAllowed=false;
 let cloudflarePlanPreviewAllowed=false;
 if(MISSION_EXECUTION_PAUSED){

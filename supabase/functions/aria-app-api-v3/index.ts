@@ -357,8 +357,15 @@ async function requireUser(token: string) {
   return { id: String(claims.sub), email: typeof claims.email === "string" ? claims.email : null };
 }
 async function internal(url: string, payload: unknown, timeoutMs?: number) {
-  if (!SECRET) throw new Error("runtime_secret_not_configured");
-  const headers: Record<string,string> = { "content-type": "application/json", authorization: `Bearer ${SECRET}` };
+  let runtimeSecret=SECRET;
+  if(SUPABASE_URL==="https://kooelfiycieuarlgjonz.supabase.co"){
+    if(url!==EXEC)throw new Error("dev_route_unavailable");
+    const {data,error}=await serviceClient().rpc("sl10r_dev_runtime_key");
+    if(error||typeof data!=="string"||!/^[0-9a-f]{64}$/.test(data))throw new Error("runtime_secret_not_configured");
+    runtimeSecret=data;
+  }
+  if (!runtimeSecret) throw new Error("runtime_secret_not_configured");
+  const headers: Record<string,string> = { "content-type": "application/json", authorization: `Bearer ${runtimeSecret}` };
   if (EDGE_API_KEY) headers.apikey = EDGE_API_KEY;
   const controller = timeoutMs !== undefined && Number.isFinite(timeoutMs) ? new AbortController() : null;
   const timer = controller ? setTimeout(() => controller.abort(), Math.max(1000, Number(timeoutMs))) : null;
@@ -447,6 +454,10 @@ function isFreshLocalModelHeartbeat(lastSeenAt: unknown, now = Date.now()) {
 }
 
 async function conversationRoutes() {
+  if(SUPABASE_URL==="https://kooelfiycieuarlgjonz.supabase.co"){
+    const {data,error}=await serviceClient().rpc("sl10r_dev_route");
+    return !error&&Array.isArray(data)?data:[];
+  }
   if(conversationRouteCache && conversationRouteCache.expiresAt>Date.now()) {
     const localDevices=await serviceClient().schema("aria_internal").from("device_registry")
       .select("device_id,last_seen_at").eq("status","online").contains("capabilities",'["ollama.qwen3"]')
