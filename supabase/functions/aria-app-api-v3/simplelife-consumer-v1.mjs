@@ -58,3 +58,29 @@ export function createSimpleLifeConsumer({enabled=false,projectUrl,publicKeyHex,
   }
  };
 }
+
+const revokeFields=['v','issuer','audience','action','grantId','subject','requestId','issuedAt','expiresAt'];
+export function canonicalRevocation(p,now){
+ if(!exact(p,revokeFields)||p.v!==1||p.action!=='revoke'||p.issuer!=='simplelife-dev'||p.audience!=='aria-dev'||
+    !uuid(p.grantId)||!uuid(p.requestId)||!hex(p.subject)||!iso(now)||!iso(p.issuedAt)||!iso(p.expiresAt))return error();
+ const start=Date.parse(p.issuedAt),end=Date.parse(p.expiresAt),time=Date.parse(now);
+ if(time<start||time>=end||end-start>60000)return error();
+ return revokeFields.map(k=>p[k]);
+}
+
+// Revocation remains available when conversation or inference is paused.
+export function createSimpleLifeRevoker({projectUrl,publicKeyHex,revoke,clock=()=>new Date().toISOString()}){
+ return async req=>{
+  if(projectUrl!==DEV||req.method!=='POST'||req.headers.has('origin')||!hex(publicKeyHex))return respond({error:'unavailable'},403);
+  try{
+   const raw=await req.text();if(raw.length>2048)return error();
+   const envelope=JSON.parse(raw);
+   if(!exact(envelope,['request','signature'])||typeof envelope.signature!=='string'||!/^[a-f0-9]{128}$/.test(envelope.signature))return error();
+   const p=envelope.request,payload=canonicalRevocation(p,clock());
+   const key=await crypto.subtle.importKey('raw',unhex(publicKeyHex),'Ed25519',false,['verify']);
+   if(!await crypto.subtle.verify('Ed25519',key,unhex(envelope.signature),bytes(payload)))return error();
+   if(await revoke(p)!==true)return error();
+   return respond({revoked:true,requestId:p.requestId},200);
+  }catch{return respond({error:'revocation_unconfirmed'},403)}
+ };
+}

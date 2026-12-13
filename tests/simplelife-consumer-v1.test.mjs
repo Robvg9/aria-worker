@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {canonicalSimpleLifeRequest,createSimpleLifeConsumer} from '../supabase/functions/aria-app-api-v3/simplelife-consumer-v1.mjs';
+import {canonicalRevocation,createSimpleLifeRevoker,canonicalSimpleLifeRequest,createSimpleLifeConsumer} from '../supabase/functions/aria-app-api-v3/simplelife-consumer-v1.mjs';
 const now='2026-12-11T22:00:10.000Z',grantId='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',requestId='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',ariaUserId='cccccccc-cccc-4ccc-8ccc-cccccccccccc',model='meta/muse-ember-1.1:free';
 const p={v:1,issuer:'simplelife-dev',audience:'aria-dev',grantId,subject:'a'.repeat(64),requestId,issuedAt:'2026-12-11T22:00:00.000Z',expiresAt:'2026-12-11T22:01:00.000Z',message:'Explain how to plan a day.',context:{scope:'tasks',count:2,truncated:false}};
 const hex=x=>Array.from(new Uint8Array(x),b=>b.toString(16).padStart(2,'0')).join('');
@@ -54,4 +54,24 @@ test('unapproved free models are rejected before quota or execution',async()=>{
   assert.equal((await h(post(await sign(p)))).status,403);
  }
  assert.deepEqual(counts(),{executed:0,finished:0});
+});
+
+test('revocation authenticates its own scope, denies mutation, browser origins and stale signatures',async()=>{
+ const keys=await crypto.subtle.generateKey('Ed25519',true,['sign','verify']);
+ const x={v:1,issuer:p.issuer,audience:p.audience,action:'revoke',grantId,subject:p.subject,requestId,issuedAt:p.issuedAt,expiresAt:p.expiresAt};
+ const payload=canonicalRevocation(x,now);
+ assert.deepEqual(payload,[1,'simplelife-dev','aria-dev','revoke',grantId,p.subject,requestId,p.issuedAt,p.expiresAt]);
+ const signature=hex(await crypto.subtle.sign('Ed25519',keys.privateKey,new TextEncoder().encode(JSON.stringify(payload))));
+ let writes=0;
+ const opts={projectUrl:'https://kooelfiycieuarlgjonz.supabase.co',publicKeyHex:hex(await crypto.subtle.exportKey('raw',keys.publicKey)),clock:()=>now,revoke:async()=>{writes++;return true}};
+ const send=(request=x,headers={})=>new Request('https://example.invalid/revoke',{method:'POST',headers,body:JSON.stringify({request,signature})});
+ const h=createSimpleLifeRevoker(opts);
+ for(const bad of [p,{...x,grantId:ariaUserId},{...x,subject:'b'.repeat(64)},{...x,message:'hello'},{...x,action:'authorize'}])assert.equal((await h(send(bad))).status,403);
+ assert.equal((await h(send(x,{origin:'https://example.invalid'}))).status,403);
+ assert.equal((await createSimpleLifeRevoker({...opts,projectUrl:'https://example.invalid'})(send())).status,403);
+ assert.equal((await createSimpleLifeRevoker({...opts,clock:()=>x.expiresAt})(send())).status,403);
+ assert.equal(writes,0);
+ assert.equal((await createSimpleLifeRevoker({...opts,revoke:async()=>false})(send())).status,403);
+ assert.deepEqual(await (await h(send())).json(),{revoked:true,requestId});
+ assert.equal(writes,1);
 });

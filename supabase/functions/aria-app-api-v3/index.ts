@@ -17,7 +17,7 @@ import { createOwnerSessionVerifier } from "../_shared/voice-owner-session-verif
 import { createVoiceCommandStores } from "./voice-command-storage.ts";
 import { createTelegramMessageDelivery } from "../_shared/telegram-message-delivery.mjs";
 
-import { createSimpleLifeConsumer } from "./simplelife-consumer-v1.mjs";
+import { createSimpleLifeConsumer, createSimpleLifeRevoker } from "./simplelife-consumer-v1.mjs";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
@@ -2196,6 +2196,18 @@ Deno.serve(async (req) => {
   const internalPath = new URL(req.url).pathname.replace(/\/+$/, "");
   // Server-to-server integration, authenticated by its own signed envelope
   // and grant ledger; never use a SimpleLife JWT as an ARIA user session.
+  if (internalPath.endsWith("/integrations/simplelife/revoke")) {
+    return await createSimpleLifeRevoker({
+      projectUrl: SUPABASE_URL,
+      publicKeyHex: Deno.env.get("ARIA_SIMPLELIFE_DEV_PUBLIC_KEY")??"",
+      revoke: async ({grantId,subject,requestId,expiresAt}:any)=>{
+        const {data,error}=await serviceClient().rpc("aria_simplelife_revoke_v1",{
+          p_grant_id:grantId,p_subject:subject,p_request_id:requestId,p_expires_at:expiresAt
+        });
+        return !error && data===true;
+      }
+    })(req);
+  }
   if (internalPath.endsWith("/integrations/simplelife/conversation")) {
     return await createSimpleLifeConsumer({
       enabled: SUPABASE_URL==="https://kooelfiycieuarlgjonz.supabase.co" && (await serviceClient().rpc("sl10r_dev_consumer_active")).data===true,
